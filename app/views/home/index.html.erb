@@ -1,0 +1,82 @@
+<% content_for :title, "Demo" %>
+
+<main>
+  <h1>Turbo flash cookie-loss demo</h1>
+
+  <p>Open the JavaScript console, then try one of these:</p>
+
+  <div class="paths">
+    <div class="path">
+      <h2>Baseline (works)</h2>
+      <p>Click <strong>Send message</strong> on its own.</p>
+      <p>
+        The form submits, the server sets <code>flash[:notice]</code>, the
+        browser follows the redirect to <code>/confirmation</code>, and you see
+        the green <em>"Message received!"</em> banner.
+      </p>
+    </div>
+
+    <div class="path">
+      <h2><%= @fix_active ? "Bug (now fixed)" : "Bug (flash disappears)" %></h2>
+      <p>Click <strong>Start panels</strong> first, then <strong>Send message</strong>.</p>
+      <% if @fix_active %>
+        <p>
+          With the dedicated flash cookie active, the panels' <code>Set-Cookie:
+          _session</code> headers no longer touch the flash cookie, so the
+          banner survives the race.
+        </p>
+      <% else %>
+        <p>
+          The panels' responses race the form's redirect-follow GET, their
+          <code>Set-Cookie</code> headers clobber the session cookie that
+          carries the flash, and the banner silently disappears.
+        </p>
+      <% end %>
+    </div>
+  </div>
+
+  <% if @fix_active %>
+    <aside class="fix">
+      <h2>Fix is <span class="status-on">ACTIVE</span></h2>
+      <p>
+        <code>config/initializers/flash_in_dedicated_cookie.rb</code> is loaded
+        — flash lives in its own write-only-when-used cookie.
+      </p>
+      <p>To see the bug again, restart without the env var:</p>
+      <pre><code>bin/dev</code></pre>
+    </aside>
+  <% else %>
+    <aside class="fix">
+      <h2>Fix is <span class="status-off">INACTIVE</span></h2>
+      <p>
+        Stop the server and restart it with the dedicated flash cookie enabled:
+      </p>
+      <pre><code>FLASH_IN_DEDICATED_COOKIE=1 bin/dev</code></pre>
+      <p>
+        That activates <code>config/initializers/flash_in_dedicated_cookie.rb</code>,
+        moving flash into its own write-only-when-used cookie. Re-run the bug
+        repro above and the banner survives.
+      </p>
+    </aside>
+  <% end %>
+
+  <div class="buttons">
+    <button type="button" id="start-panels">Start panels</button>
+
+    <%= form_with url: messages_path, data: { "turbo-action": "advance" } do |form| %>
+      <%= form.submit "Send message", id: "send-message" %>
+    <% end %>
+  </div>
+
+  <%# Panels are declared with `data-src` instead of `src` so they don't auto-fire
+      on page load. The "Start panels" button copies `data-src` → `src` to kick off
+      the fetches. That gives the user explicit control over the order of events:
+      panels start blocking, then form submits, then panels release. %>
+  <section id="panels">
+    <% @panel_count.times do |i| %>
+      <%= turbo_frame_tag "panel-#{i}", data: { src: panel_path(i) } do %>
+        panel <%= i %>: not started
+      <% end %>
+    <% end %>
+  </section>
+</main>
