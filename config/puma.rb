@@ -25,7 +25,10 @@
 # Any libraries that use a connection pool or another resource pool should
 # be configured to provide at least as many connections as the number of
 # threads. This includes Active Record's `pool` parameter in `database.yml`.
-threads_count = ENV.fetch("RAILS_MAX_THREADS", 3)
+# Demo note: bumped from the Rails default of 3 because PanelsController parks
+# the lazy-frame requests on a barrier; with only 3 threads, the form POST that
+# would release them has nowhere to land and the page deadlocks.
+threads_count = ENV.fetch("RAILS_MAX_THREADS", 16)
 threads threads_count, threads_count
 
 # Specifies the `port` that Puma will listen on to receive requests; default is 3000.

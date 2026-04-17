@@ -1,0 +1,11 @@
+<% content_for :title, "Confirmation" %>
+
+<main>
+  <p>
+    Look for a green flash banner above this text. If it's missing, the race condition occurred and the
+    <code>flash[:notice]</code> set by <code>MessagesController#create</code>
+    never made it back into the rendered HTML.
+  </p>
+
+  <p><%= link_to "← Send another", root_path %></p>
+</main>

@@ -21,9 +21,144 @@
     <%# Includes all stylesheet files in app/assets/stylesheets %>
     <%= stylesheet_link_tag :app, "data-turbo-track": "reload" %>
     <%= javascript_importmap_tags %>
+
+    <style>
+      body { font: 15px/1.5 system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; color: #222; }
+      h1 { font-size: 1.4rem; margin-bottom: .5rem; }
+      button, input[type=submit] { padding: .5rem .9rem; font: inherit; border: 1px solid #888; border-radius: 4px; background: #f4f4f4; cursor: pointer; }
+      button:hover, input[type=submit]:hover { background: #e8e8e8; }
+      #flash-notice { padding: .75rem 1rem; margin-bottom: 1rem; background: #d4edda; color: #155724; border: 1px solid #c3e6cb; border-radius: 4px; }
+      .paths { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0 1.5rem; }
+      .path { padding: .75rem 1rem; background: #fafafa; border: 1px solid #ddd; border-radius: 4px; }
+      .path h2 { font-size: 1rem; margin: 0 0 .5rem; }
+      .path p { margin: .4rem 0; }
+      .paths .path:nth-child(1) { background: #e8f5ea; border-color: #b7d8bc; }
+      .paths .path:nth-child(1) h2 { color: #1f6b2c; }
+      .paths .path:nth-child(2) { background: #fdecec; border-color: #f1b8b8; }
+      .paths .path:nth-child(2) h2 { color: #8a1f1f; }
+      .fix { margin: 1rem 0; padding: .6rem .85rem; background: #eef5ff; border-left: 3px solid #2b6cb0; border-radius: 4px; font-size: 13px; }
+      .fix h2 { font-size: .9rem; margin: 0 0 .3rem; color: #1a4480; }
+      .fix .status-on { font-weight: bold; }
+      .fix .status-off { color: #8a1f1f; font-weight: bold; }
+      .fix p { margin: .25rem 0; }
+      .fix pre { margin: .4rem 0; padding: .4rem .6rem; background: #1a202c; color: #f7fafc; border-radius: 4px; overflow-x: auto; font-family: ui-monospace, monospace; font-size: 12px; }
+      .fix pre code { background: transparent; color: inherit; padding: 0; }
+      .buttons { display: flex; gap: .5rem; margin: 0 0 1rem; }
+      .buttons form { margin: 0; }
+      #panels { display: grid; gap: .5rem; margin-top: 1.5rem; }
+      #panels turbo-frame { padding: .5rem .75rem; background: #f7f7f7; border: 1px solid #ddd; border-radius: 4px; font-family: ui-monospace, monospace; font-size: 13px; color: #555; }
+    </style>
   </head>
 
   <body>
+    <% if flash[:notice] %>
+      <div id="flash-notice" role="status"><%= flash[:notice] %></div>
+    <% end %>
+
     <%= yield %>
+
+    <%# Console-log a plain-English timeline of what's happening so the flash
+        race is obvious in DevTools. Helpful both for humans clicking around
+        and for diagnosing test failures. %>
+    <script>
+      // Guard against re-running on Turbo navigations (script lives in <body>
+      // and gets executed each render, but the listeners live on `window`).
+      if (!window.__demoLoggerSetup) {
+        window.__demoLoggerSetup = true
+
+        const t0 = performance.now()
+        const stamp = () => `[+${(performance.now() - t0).toFixed(0).padStart(5, " ")}ms]`
+        const log = (msg, ...rest) => console.log(`${stamp()}  ${msg}`, ...rest)
+        const path = (url) => new URL(url, location.href).pathname
+        const flashEl = () => document.getElementById("flash-notice")
+
+        log(`page loaded at ${path(location.href)}`)
+
+        // PerformanceObserver lets us see redirects that fetch() hides from us.
+        // Turbo uses redirect: "follow", so the 303 from POST /messages is
+        // consumed inside the browser's network stack and never surfaces as a
+        // JS event. The Resource Timing entry still records redirectStart /
+        // redirectEnd, so we can log "a redirect happened here" after the fact.
+        // Note: PerformanceObserver callbacks fire asynchronously in batches,
+        // so this line is *printed* after the events that follow the redirect.
+        // The "actually happened at" timestamp in the message is the truth.
+        new PerformanceObserver((list) => {
+          for (const e of list.getEntries()) {
+            if (e.redirectEnd > 0 && e.redirectStart > 0) {
+              const recvMs = (e.redirectEnd - t0).toFixed(0)
+              const sendMs = (e.requestStart - t0).toFixed(0)
+              log(`↓ RECV  (ACTUALLY HAPPENED AT +${recvMs}ms) Network stack received a 3xx redirect for ${path(e.name)} and is following it transparently`)
+              log(`↑ SEND  (ACTUALLY HAPPENED AT +${sendMs}ms) Network stack sent the redirect-follow GET (originated from ${path(e.name)}) — this is the request whose Cookie header may carry a clobbered session`)
+            }
+          }
+        }).observe({ type: "resource", buffered: true })
+
+        document.addEventListener("click", (e) => {
+          if (e.target.id === "start-panels") {
+            const frames = document.querySelectorAll("turbo-frame[data-src]")
+            log(`>> user clicked [Start panels] — kicking off ${frames.length} lazy <turbo-frame> fetches (they will block server-side until the form POST releases them)`)
+            frames.forEach((f) => {
+              f.innerHTML = `<em>panel ${f.id.replace("panel-", "")}: loading…</em>`
+              f.src = f.dataset.src
+            })
+          } else if (e.target.id === "send-message") {
+            log(">> user clicked [Send message]")
+          }
+        })
+
+        // Label a request/response so we can tell panels apart from the form
+        // submission in the log. Note: Turbo uses redirect: "follow" on its
+        // fetch, so the 303 from POST /messages is consumed inside the
+        // browser's network stack — Turbo only sees the final 200 at
+        // /confirmation. That transparent redirect-follow GET is exactly the
+        // request whose outgoing Cookie header can be clobbered by a panel's
+        // Set-Cookie that arrived moments earlier.
+        const label = (url, method) => {
+          const p = path(url)
+          const panelMatch = p.match(/^\/panels\/(\d+)/)
+          if (panelMatch) return `panel ${panelMatch[1]}`
+          if (p === "/messages") return "form submit"
+          if (p === "/confirmation") return "form submit (after internal redirect-follow)"
+          return `${method} ${p}`
+        }
+
+        addEventListener("turbo:submit-start", (e) => {
+          log(`form submission starting → POST ${path(e.detail.formSubmission.location)}`)
+        })
+
+        addEventListener("turbo:before-fetch-request", (e) => {
+          const method = e.detail.fetchOptions.method || "GET"
+          log(`↑ SEND  ${label(e.detail.url, method)} request  (${method} ${path(e.detail.url)})`)
+        })
+
+        addEventListener("turbo:before-fetch-response", (e) => {
+          const r = e.detail.fetchResponse
+          const annotation =
+            r.statusCode >= 300 && r.statusCode < 400
+              ? "  (redirect — browser will follow this with another GET)"
+              : ""
+          log(`↓ RECV  ${label(r.response.url, "GET")} response  (${r.statusCode} ${path(r.response.url)})${annotation}`)
+        })
+
+        addEventListener("turbo:frame-load", (e) => {
+          log(`panel "${e.target.id}" finished loading  (its response carried a Set-Cookie that may have clobbered the flash cookie)`)
+        })
+
+        addEventListener("turbo:visit",  (e) => log(`Turbo updating the URL bar to ${path(e.detail.url)} and preparing to swap in the new page's HTML`))
+        addEventListener("turbo:render", ()  => log(`Turbo swapped in the new <body> HTML for ${path(location.href)} (the DOM is now the new page)`))
+
+        addEventListener("turbo:load", () => {
+          // Verdict only matters on the post-form-submit redirect target.
+          if (path(location.href) !== "/confirmation") return
+
+          const f = flashEl()
+          if (f) {
+            log(`%c✅ flash IS visible: "${f.textContent}"`, "color:green;font-weight:bold")
+          } else {
+            log("%c❌ flash is MISSING — the race condition occurred. The redirect-target page rendered without `flash[:notice]` because a stale session cookie from a panel response overwrote the flash cookie before the redirect-follow GET went out.", "color:red;font-weight:bold")
+          }
+        })
+      }
+    </script>
   </body>
 </html>
